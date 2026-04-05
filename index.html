@@ -1,0 +1,897 @@
+<!DOCTYPE html>
+
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>La Maison – Salon</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body { background:#000; overflow:hidden; font-family:'Georgia',serif; }
+
+#overlay {
+position:fixed; inset:0;
+background:rgba(5,4,3,0.92);
+display:flex; flex-direction:column;
+align-items:center; justify-content:center;
+z-index:100; color:#e8dcc8; gap:22px;
+}
+#overlay h1 {
+font-size:22px; letter-spacing:8px;
+text-transform:uppercase; font-weight:normal;
+}
+#overlay p {
+font-size:11px; letter-spacing:3px; color:#9a8a70;
+text-align:center; line-height:2.4;
+}
+#overlay button {
+padding:13px 42px; background:transparent;
+border:1px solid #c0a878; color:#e8dcc8;
+letter-spacing:4px; font-size:11px;
+text-transform:uppercase; cursor:pointer;
+font-family:‘Georgia’,serif; margin-top:8px;
+}
+#overlay button:active { background:rgba(192,168,120,0.18); }
+
+#hud {
+position:fixed; bottom:0; left:0; right:0;
+padding-bottom:28px;
+display:flex; flex-direction:column;
+align-items:center; gap:5px;
+pointer-events:none; z-index:50;
+}
+.dpad {
+display:grid;
+grid-template-columns:58px 58px 58px;
+grid-template-rows:58px 58px;
+gap:5px; pointer-events:all;
+}
+.btn {
+background:rgba(255,255,255,0.09);
+border:1px solid rgba(255,255,255,0.20);
+border-radius:14px; color:rgba(255,255,255,0.65);
+font-size:21px; display:flex;
+align-items:center; justify-content:center;
+cursor:pointer; user-select:none;
+-webkit-tap-highlight-color:transparent;
+}
+.btn:active { background:rgba(255,255,255,0.28); }
+
+#look-zone {
+position:fixed; top:0; left:0; right:0;
+bottom:188px; z-index:40; touch-action:none;
+}
+#label {
+position:fixed; top:22px; left:22px;
+color:rgba(225,210,182,0.75);
+font-size:10px; letter-spacing:5px;
+text-transform:uppercase; z-index:50;
+pointer-events:none;
+}
+</style>
+
+</head>
+<body>
+
+<div id="overlay">
+  <h1>La Maison</h1>
+  <p>Le Salon<br>Glisser = regarder &nbsp;·&nbsp; Boutons = avancer</p>
+  <button id="startBtn">Entrer</button>
+</div>
+
+<div id="look-zone"></div>
+<div id="label">Salon</div>
+
+<div id="hud">
+  <div class="dpad">
+    <div></div>
+    <div class="btn" id="bFwd">▲</div>
+    <div></div>
+    <div class="btn" id="bLeft">◀</div>
+    <div class="btn" id="bBwd">▼</div>
+    <div class="btn" id="bRight">▶</div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<script>
+(function() {
+"use strict";
+
+// ── Renderer
+var renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputEncoding = THREE.sRGBEncoding;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+document.body.appendChild(renderer.domElement);
+
+window.addEventListener('resize', function() {
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+});
+
+var scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0x0b0805, 18, 38);
+
+var camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.05, 60);
+
+// ── Canvas texture helper
+function makeTex(w, h, drawFn) {
+  var c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  drawFn(c.getContext('2d'), w, h);
+  var t = new THREE.CanvasTexture(c);
+  return t;
+}
+
+// ── Randomness helpers
+function rn() { return Math.random(); }
+function rb(a, b) { return a + (b - a) * Math.random(); }
+function ri(v) { return Math.round(v); }
+
+// ── FLOOR TEXTURE — large irregular limestone slabs
+var floorTex = makeTex(2048, 2048, function(ctx, w, h) {
+  ctx.fillStyle = '#bfb09a';
+  ctx.fillRect(0, 0, w, h);
+
+  var slabs = [
+    {x:0,   y:0,    sw:450, sh:268},
+    {x:450, y:0,    sw:570, sh:255},
+    {x:1020,y:0,    sw:510, sh:262},
+    {x:1530,y:0,    sw:518, sh:268},
+    {x:0,   y:268,  sw:330, sh:285},
+    {x:330, y:255,  sw:460, sh:298},
+    {x:790, y:262,  sw:375, sh:280},
+    {x:1165,y:262,  sw:445, sh:278},
+    {x:1610,y:262,  sw:438, sh:280},
+    {x:0,   y:553,  sw:515, sh:268},
+    {x:515, y:553,  sw:355, sh:272},
+    {x:870, y:553,  sw:475, sh:268},
+    {x:1345,y:542,  sw:703, sh:272},
+    {x:0,   y:821,  sw:385, sh:292},
+    {x:385, y:821,  sw:555, sh:282},
+    {x:940, y:815,  sw:425, sh:292},
+    {x:1365,y:821,  sw:683, sh:285},
+    {x:0,   y:1113, sw:475, sh:278},
+    {x:475, y:1113, sw:315, sh:282},
+    {x:790, y:1107, sw:545, sh:278},
+    {x:1335,y:1107, sw:713, sh:282},
+    {x:0,   y:1391, sw:595, sh:268},
+    {x:595, y:1391, sw:435, sh:272},
+    {x:1030,y:1384, sw:488, sh:272},
+    {x:1518,y:1384, sw:530, sh:272},
+    {x:0,   y:1659, sw:345, sh:389},
+    {x:345, y:1652, sw:525, sh:396},
+    {x:870, y:1659, sw:575, sh:389},
+    {x:1445,y:1652, sw:603, sh:396}
+  ];
+
+  var i, s, px, py, pw, ph, r, g, b, gr, j, nx, ny, sz, v, grd;
+
+  for (i = 0; i < slabs.length; i++) {
+    s = slabs[i];
+    px = s.x + 5; py = s.y + 5;
+    pw = s.sw - 10; ph = s.sh - 10;
+
+    r = ri(rb(172, 208));
+    g = ri(rb(155, 192));
+    b = ri(rb(126, 162));
+
+    gr = ctx.createLinearGradient(px, py, px + pw, py + ph);
+    gr.addColorStop(0,   'rgb(' + (r+12) + ',' + (g+10) + ',' + (b+8) + ')');
+    gr.addColorStop(0.5, 'rgb(' + r + ',' + g + ',' + b + ')');
+    gr.addColorStop(1,   'rgb(' + (r-18) + ',' + (g-15) + ',' + (b-12) + ')');
+    ctx.fillStyle = gr;
+    ctx.fillRect(px, py, pw, ph);
+
+    // Surface irregularities
+    for (j = 0; j < 100; j++) {
+      nx = px + rn() * pw;
+      ny = py + rn() * ph;
+      sz = rb(2, 16);
+      v = rb(-16, 12);
+      if (v > 0) {
+        ctx.fillStyle = 'rgba(215,195,162,' + (v / 150) + ')';
+      } else {
+        ctx.fillStyle = 'rgba(80,65,45,' + (-v / 150) + ')';
+      }
+      ctx.beginPath();
+      ctx.ellipse(nx, ny, sz, sz * rb(0.4, 1.0), rn() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Veins
+    for (j = 0; j < 3; j++) {
+      ctx.strokeStyle = 'rgba(135,115,85,0.13)';
+      ctx.lineWidth = rb(0.5, 2.5);
+      ctx.beginPath();
+      ctx.moveTo(px + rn() * pw, py + rn() * ph);
+      ctx.bezierCurveTo(
+        px + rn() * pw, py + rn() * ph,
+        px + rn() * pw, py + rn() * ph,
+        px + rn() * pw, py + rn() * ph
+      );
+      ctx.stroke();
+    }
+
+    // Joint
+    ctx.strokeStyle = 'rgba(62,50,36,0.32)';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(px, py, pw, ph);
+  }
+
+  // Overall dirt/age
+  for (i = 0; i < 350; i++) {
+    nx = rn() * w; ny = rn() * h;
+    sz = rb(10, 55);
+    grd = ctx.createRadialGradient(nx, ny, 0, nx, ny, sz);
+    grd.addColorStop(0, 'rgba(75,60,40,0.07)');
+    grd.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grd;
+    ctx.beginPath(); ctx.arc(nx, ny, sz, 0, Math.PI * 2); ctx.fill();
+  }
+});
+floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
+floorTex.repeat.set(2.5, 2.5);
+
+// ── PLASTER WALL TEXTURE
+var plasterTex = makeTex(1024, 1024, function(ctx, w, h) {
+  ctx.fillStyle = '#d6cab4';
+  ctx.fillRect(0, 0, w, h);
+  var i, x, y, r, grd;
+  for (i = 0; i < 500; i++) {
+    x = rn() * w; y = rn() * h;
+    r = rb(5, 52);
+    var v = rb(-11, 10);
+    grd = ctx.createRadialGradient(x, y, 0, x, y, r);
+    if (v > 0) {
+      grd.addColorStop(0, 'rgba(255,240,210,' + (v / 105) + ')');
+    } else {
+      grd.addColorStop(0, 'rgba(0,0,0,' + (-v / 105) + ')');
+    }
+    grd.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grd;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  }
+  for (i = 0; i < 10000; i++) {
+    x = rn() * w; y = rn() * h;
+    var dv = rb(-5, 5);
+    ctx.fillStyle = dv > 0
+      ? 'rgba(220,200,172,0.07)'
+      : 'rgba(60,50,35,0.06)';
+    ctx.fillRect(x, y, rb(1, 3), rb(1, 2));
+  }
+});
+plasterTex.wrapS = plasterTex.wrapT = THREE.RepeatWrapping;
+plasterTex.repeat.set(2, 1);
+
+// ── WOOD BEAM TEXTURE
+var woodTex = makeTex(1024, 256, function(ctx, w, h) {
+  ctx.fillStyle = '#48280e';
+  ctx.fillRect(0, 0, w, h);
+  var i, y, v, x2;
+  for (i = 0; i < 550; i++) {
+    y = rn() * h;
+    v = rb(-20, 16);
+    ctx.strokeStyle = v > 0
+      ? 'rgba(175,110,50,' + (Math.abs(v) / 110) + ')'
+      : 'rgba(25,12,4,' + (Math.abs(v) / 110) + ')';
+    ctx.lineWidth = rb(0.4, 2.4);
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    for (x2 = 0; x2 <= w; x2 += 50) {
+      ctx.lineTo(x2, y + rb(-3, 3));
+    }
+    ctx.stroke();
+  }
+  // Knots
+  var kx, ky, rk;
+  for (i = 0; i < 4; i++) {
+    kx = rn() * w; ky = rn() * h;
+    for (rk = 20; rk > 2; rk -= 4) {
+      ctx.strokeStyle = 'rgba(22,10,3,' + (0.3 - rk/80) + ')';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(kx, ky, rk, rk * 0.6, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  // Age marks
+  for (i = 0; i < 40; i++) {
+    ctx.strokeStyle = 'rgba(18,8,2,0.14)';
+    ctx.lineWidth = rb(0.4, 1.8);
+    ctx.beginPath();
+    ctx.moveTo(rn() * w, rn() * h);
+    ctx.lineTo(rn() * w, rn() * h);
+    ctx.stroke();
+  }
+});
+woodTex.wrapS = woodTex.wrapT = THREE.RepeatWrapping;
+woodTex.repeat.set(5, 1);
+
+// ── BRICK TEXTURE
+var brickTex = makeTex(1024, 512, function(ctx, w, h) {
+  ctx.fillStyle = '#7a6855'; // mortar
+  ctx.fillRect(0, 0, w, h);
+  var BW = 102, BH = 40, M = 6;
+  var rows = Math.ceil(h / BH) + 1;
+  var cols = Math.ceil(w / BW) + 1;
+  var row, col, off, bx, by, bw, bh, r, g, b, j;
+  for (row = 0; row < rows; row++) {
+    off = (row % 2) * (BW / 2);
+    for (col = -1; col <= cols; col++) {
+      bx = col * BW + off + M / 2;
+      by = row * BH + M / 2;
+      bw = BW - M; bh = BH - M;
+      r = ri(rb(112, 152));
+      g = ri(rb(70, 102));
+      b = ri(rb(43, 70));
+      ctx.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.fillStyle = 'rgba(255,215,175,0.10)';
+      ctx.fillRect(bx, by, bw, 3);
+      for (j = 0; j < 10; j++) {
+        ctx.fillStyle = 'rgba(0,0,0,0.07)';
+        ctx.fillRect(bx + rn() * bw, by + rn() * bh, rb(5, 18), rb(2, 6));
+      }
+    }
+  }
+});
+brickTex.wrapS = brickTex.wrapT = THREE.RepeatWrapping;
+
+// ── CARVED LIMESTONE (fireplace)
+var limestoneTex = makeTex(1024, 1024, function(ctx, w, h) {
+  ctx.fillStyle = '#bdb088';
+  ctx.fillRect(0, 0, w, h);
+  var i, x, y, r, v, grd;
+  for (i = 0; i < 7000; i++) {
+    x = rn() * w; y = rn() * h;
+    v = rb(-13, 10);
+    ctx.fillStyle = v > 0
+      ? 'rgba(198,175,138,' + (v / 120) + ')'
+      : 'rgba(58,46,30,' + (-v / 120) + ')';
+    ctx.fillRect(x, y, rb(1, 9), rb(1, 7));
+  }
+  for (i = 0; i < 180; i++) {
+    x = rn() * w; y = rn() * h;
+    r = rb(2, 9);
+    grd = ctx.createRadialGradient(x, y, 0, x, y, r);
+    grd.addColorStop(0, 'rgba(48,36,22,0.38)');
+    grd.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grd;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+  }
+});
+limestoneTex.wrapS = limestoneTex.wrapT = THREE.RepeatWrapping;
+
+// ── CEILING PLASTER
+var ceilTex = makeTex(512, 512, function(ctx, w, h) {
+  ctx.fillStyle = '#e8e0d0';
+  ctx.fillRect(0, 0, w, h);
+  var i, x, y;
+  for (i = 0; i < 3500; i++) {
+    x = rn() * w; y = rn() * h;
+    var dv2 = rb(-4, 4);
+    ctx.fillStyle = dv2 > 0
+      ? 'rgba(232,222,205,0.12)'
+      : 'rgba(115,105,90,0.09)';
+    ctx.fillRect(x, y, rb(1, 4), rb(1, 3));
+  }
+});
+ceilTex.wrapS = ceilTex.wrapT = THREE.RepeatWrapping;
+ceilTex.repeat.set(3, 3);
+
+// ── GARDEN
+var gardenTex = makeTex(512, 512, function(ctx, w, h) {
+  var sky = ctx.createLinearGradient(0, 0, 0, h * 0.42);
+  sky.addColorStop(0, '#c5d8e8');
+  sky.addColorStop(1, '#d8e6de');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h * 0.42);
+  var grs = ctx.createLinearGradient(0, h * 0.42, 0, h);
+  grs.addColorStop(0, '#8db85e');
+  grs.addColorStop(1, '#688038');
+  ctx.fillStyle = grs;
+  ctx.fillRect(0, h * 0.42, w, h * 0.58);
+  var i, tx, ty, tr;
+  for (i = 0; i < 14; i++) {
+    tx = rn() * w; ty = h * 0.12 + rn() * h * 0.32;
+    tr = rb(10, 26);
+    ctx.fillStyle = 'rgba(' + ri(rb(35,55)) + ',' + ri(rb(65,90)) + ',' + ri(rb(28,45)) + ',0.9)';
+    ctx.beginPath(); ctx.arc(tx, ty, tr, 0, Math.PI * 2); ctx.fill();
+  }
+  // Overexposed glow center
+  var gl = ctx.createRadialGradient(w/2, h*0.28, 0, w/2, h*0.28, w * 0.65);
+  gl.addColorStop(0, 'rgba(255,255,255,0.38)');
+  gl.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = gl;
+  ctx.fillRect(0, 0, w, h);
+  // Patio
+  ctx.fillStyle = 'rgba(170,150,120,0.55)';
+  ctx.fillRect(0, h * 0.72, w, h * 0.28);
+});
+
+// ── MATERIALS
+var mFloor     = new THREE.MeshStandardMaterial({ map: floorTex,     roughness: 0.90, metalness: 0.0 });
+var mPlaster   = new THREE.MeshStandardMaterial({ map: plasterTex,   color: 0xd2c6b0, roughness: 0.97 });
+var mCeil      = new THREE.MeshStandardMaterial({ map: ceilTex,      color: 0xe5ddd0, roughness: 0.93 });
+var mWood      = new THREE.MeshStandardMaterial({ map: woodTex,      color: 0x7a4e22, roughness: 0.87 });
+var mBrick     = new THREE.MeshStandardMaterial({ map: brickTex,     color: 0xc09070, roughness: 0.92 });
+var mLime      = new THREE.MeshStandardMaterial({ map: limestoneTex, color: 0xb8a882, roughness: 0.94 });
+var mLimeDark  = new THREE.MeshStandardMaterial({ map: limestoneTex, color: 0x988e72, roughness: 0.96 });
+var mWoodDark  = new THREE.MeshStandardMaterial({ color: 0x281405,   roughness: 0.88 });
+var mBlack     = new THREE.MeshStandardMaterial({ color: 0x060403,   roughness: 1.0  });
+var mGarden    = new THREE.MeshStandardMaterial({ map: gardenTex,    roughness: 1.0  });
+var mGlass     = new THREE.MeshStandardMaterial({ color: 0x98c0c8,   transparent: true, opacity: 0.16, roughness: 0.04, side: THREE.DoubleSide });
+var mBrass     = new THREE.MeshStandardMaterial({ color: 0x8a6820,   roughness: 0.42, metalness: 0.78 });
+var mIron      = new THREE.MeshStandardMaterial({ color: 0x181210,   roughness: 0.72, metalness: 0.52 });
+var mCandle    = new THREE.MeshStandardMaterial({ color: 0xf0e8d2,   roughness: 0.9  });
+
+// ── Mesh helpers
+function mk(geo, mat) {
+  var m = new THREE.Mesh(geo, mat);
+  m.castShadow = true; m.receiveShadow = true;
+  return m;
+}
+function box(w, h, d, mat) { return mk(new THREE.BoxGeometry(w, h, d), mat); }
+function cyl(rt, rb2, h, mat, seg) {
+  seg = seg || 12;
+  return mk(new THREE.CylinderGeometry(rt, rb2, h, seg), mat);
+}
+function add(obj, x, y, z) { obj.position.set(x, y, z); scene.add(obj); return obj; }
+function grp() { return new THREE.Group(); }
+
+// ── ROOM DIMENSIONS
+// North wall = fireplace (z = -7), South wall = arched door (z = +7)
+var RW = 10, RD = 14;
+var HW = RW / 2, HD = RD / 2;
+var WH = 3.6;   // wall plate height
+var RH = 6.8;   // ridge height
+
+// ── FLOOR
+var floor = mk(new THREE.PlaneGeometry(RW, RD), mFloor);
+floor.rotation.x = -Math.PI / 2;
+scene.add(floor);
+
+// ── WALL helpers
+function flatWall(W, H, mat, rx, ry, px, py, pz) {
+  var m = mk(new THREE.PlaneGeometry(W, H), mat);
+  if (rx) m.rotation.x = rx;
+  if (ry) m.rotation.y = ry;
+  m.position.set(px, py, pz);
+  scene.add(m); return m;
+}
+
+// ── NORTH WALL (fireplace wall, z = -HD)
+// Left of fireplace
+flatWall(2.5, WH, mPlaster, 0, 0, -3.75, WH/2, -HD + 0.06);
+// Right of fireplace
+flatWall(2.2, WH, mPlaster, 0, 0,  3.9,  WH/2, -HD + 0.06);
+// Above fireplace
+flatWall(RW, WH - 2.55, mPlaster, 0, 0, 0, 2.55 + (WH - 2.55) / 2, -HD + 0.06);
+// Gable triangle
+(function() {
+  var sh = new THREE.Shape();
+  sh.moveTo(-HW, WH); sh.lineTo(HW, WH); sh.lineTo(0, RH); sh.closePath();
+  var gm = mk(new THREE.ShapeGeometry(sh), mCeil);
+  gm.position.set(0, 0, -HD + 0.06);
+  scene.add(gm);
+})();
+
+// ── SOUTH WALL (arched door, z = +HD)
+flatWall(2.4, WH, mPlaster, 0, Math.PI, -3.8, WH/2, HD - 0.06);
+flatWall(2.3, WH, mPlaster, 0, Math.PI,  3.85,WH/2, HD - 0.06);
+flatWall(RW, WH - 3.05, mPlaster, 0, Math.PI, 0, 3.05 + (WH - 3.05)/2, HD - 0.06);
+(function() {
+  var sh = new THREE.Shape();
+  sh.moveTo(-HW, WH); sh.lineTo(HW, WH); sh.lineTo(0, RH); sh.closePath();
+  var gm = mk(new THREE.ShapeGeometry(sh), mCeil);
+  gm.rotation.y = Math.PI;
+  gm.position.set(0, 0, HD - 0.06);
+  scene.add(gm);
+
+  // Stone arch surround
+  var AW = 3.2, archR = AW / 2, AH = 2.9, TH = 0.32;
+  var outer = new THREE.Shape();
+  outer.moveTo(-AW/2, 0);
+  outer.lineTo(-AW/2, AH - archR);
+  outer.absarc(0, AH - archR, AW/2, Math.PI, 0, false);
+  outer.lineTo(AW/2, 0);
+  var inner = new THREE.Path();
+  inner.moveTo(-AW/2 + TH, 0);
+  inner.lineTo(-AW/2 + TH, AH - archR);
+  inner.absarc(0, AH - archR, AW/2 - TH, Math.PI, 0, false);
+  inner.lineTo(AW/2 - TH, 0);
+  outer.holes.push(inner);
+  var archMesh = mk(new THREE.ShapeGeometry(outer), mLime);
+  archMesh.rotation.y = Math.PI;
+  archMesh.position.set(0, 0, HD - 0.05);
+  scene.add(archMesh);
+
+  // Garden view
+  var gview = mk(new THREE.PlaneGeometry(3.5, 3.4), mGarden);
+  gview.rotation.y = Math.PI;
+  gview.position.set(0, 1.7, HD + 0.55);
+  scene.add(gview);
+
+  // Glass double door (two panels)
+  var dh = 2.88, dw = 1.3;
+  [-0.55, 0.82].forEach(function(dx) {
+    var gp = mk(new THREE.PlaneGeometry(dw, dh), mGlass);
+    gp.rotation.y = Math.PI;
+    gp.position.set(dx, dh/2, HD - 0.08);
+    scene.add(gp);
+    // Frame
+    var fr = box(dw + 0.07, 0.06, 0.07, mWoodDark);
+    fr.position.set(dx, 0, HD - 0.09); scene.add(fr);
+    fr = box(dw + 0.07, 0.06, 0.07, mWoodDark);
+    fr.position.set(dx, dh, HD - 0.09); scene.add(fr);
+    fr = box(0.06, dh, 0.07, mWoodDark);
+    fr.position.set(dx - dw/2, dh/2, HD - 0.09); scene.add(fr);
+    fr = box(0.06, dh, 0.07, mWoodDark);
+    fr.position.set(dx + dw/2, dh/2, HD - 0.09); scene.add(fr);
+    // Mullions vertical
+    var mv, mi;
+    for (mi = 1; mi < 3; mi++) {
+      mv = box(0.045, dh, 0.045, mWoodDark);
+      mv.position.set(dx - dw/2 + mi * (dw/3), dh/2, HD - 0.09);
+      scene.add(mv);
+    }
+    // Mullions horizontal
+    for (mi = 1; mi < 4; mi++) {
+      mv = box(dw, 0.045, 0.045, mWoodDark);
+      mv.position.set(dx, mi * (dh/4), HD - 0.09);
+      scene.add(mv);
+    }
+  });
+  // Wooden door jambs
+  [-1.28, 1.58].forEach(function(dx) {
+    var j = box(0.14, 3.05, 0.24, mWoodDark);
+    j.position.set(dx, 1.525, HD - 0.04);
+    scene.add(j);
+  });
+})();
+
+// ── WEST WALL (x = -HW)
+flatWall(RD, WH, mPlaster, 0,  Math.PI/2, -HW + 0.06, WH/2, 0);
+flatWall(RD, RH - WH, mPlaster, 0,  Math.PI/2, -HW + 0.06, WH + (RH-WH)/2, 0);
+// ── EAST WALL (x = +HW)
+flatWall(RD, WH, mPlaster, 0, -Math.PI/2,  HW - 0.06, WH/2, 0);
+flatWall(RD, RH - WH, mPlaster, 0, -Math.PI/2, HW - 0.06, WH + (RH-WH)/2, 0);
+
+// ── VAULTED CEILING — two slopes
+(function() {
+  var slantLen = Math.sqrt(HW * HW + (RH - WH) * (RH - WH));
+  var ang = Math.atan2(RH - WH, HW);
+  var ls = mk(new THREE.PlaneGeometry(RD, slantLen), mCeil);
+  ls.rotation.order = 'YXZ';
+  ls.rotation.y = Math.PI / 2;
+  ls.rotation.x = Math.PI / 2 - ang;
+  ls.position.set(-HW/2, WH + (RH-WH)/2, 0);
+  scene.add(ls);
+  var rs = mk(new THREE.PlaneGeometry(RD, slantLen), mCeil);
+  rs.rotation.order = 'YXZ';
+  rs.rotation.y = -Math.PI / 2;
+  rs.rotation.x = Math.PI / 2 - ang;
+  rs.position.set(HW/2, WH + (RH-WH)/2, 0);
+  scene.add(rs);
+})();
+
+// ── FIREPLACE
+(function() {
+  var fz = -HD + 0.1;
+
+  // Hearth platform
+  add(box(3.5, 0.20, 1.05, mLime),     0, 0.10, fz + 0.53);
+  add(box(3.85, 0.09, 0.28, mLimeDark), 0, 0.045, fz + 1.075);
+
+  // Left and right jamb columns
+  add(box(0.52, 1.95, 0.68, mLime),  -1.24, 0.20 + 1.95/2, fz + 0.34);
+  add(box(0.52, 1.95, 0.68, mLime),   1.24, 0.20 + 1.95/2, fz + 0.34);
+
+  // Carved lintel stone
+  add(box(3.05, 0.18, 0.58, mLimeDark), 0, 2.13, fz + 0.28);
+
+  // Mantel — massive dark oak beam
+  add(box(3.25, 0.27, 0.70, mWoodDark), 0, 2.29, fz + 0.33);
+
+  // Upper breast — smooth stone
+  add(box(3.25, 1.55, 0.44, mLime),    0, 2.29 + 0.135 + 0.775, fz + 0.21);
+  // Brick section
+  add(box(2.55, 1.35, 0.38, mBrick),   0, 2.29 + 0.135 + 1.55 + 0.675, fz + 0.19);
+  // Upper stack (plaster, goes to ceiling)
+  add(box(3.05, 1.85, 0.52, mPlaster), 0, WH - 0.925, fz + 0.26);
+
+  // Firebox — black void
+  var fbW = 2.38, fbH = 1.85;
+  add(box(fbW, fbH, 0.56, mBlack), 0, 0.20 + fbH/2, fz + 0.27);
+  // Back of firebox — herringbone brick
+  var fbBack = mk(new THREE.PlaneGeometry(fbW - 0.06, fbH - 0.05), mBrick);
+  fbBack.position.set(0, 0.20 + fbH/2 - 0.01, fz + 0.015);
+  scene.add(fbBack);
+
+  // Andirons (fire dogs)
+  [-0.72, 0.72].forEach(function(dx) {
+    var leg = cyl(0.042, 0.042, 0.52, mIron);
+    leg.position.set(dx, 0.20 + 0.26, fz + 0.46); scene.add(leg);
+    var foot = box(0.09, 0.055, 0.52, mIron);
+    foot.position.set(dx, 0.20 + 0.028, fz + 0.46); scene.add(foot);
+    var top = cyl(0.055, 0.042, 0.10, mIron, 8);
+    top.position.set(dx, 0.20 + 0.56, fz + 0.46); scene.add(top);
+  });
+  var bar = box(1.56, 0.05, 0.05, mIron);
+  bar.position.set(0, 0.20 + 0.38, fz + 0.46); scene.add(bar);
+
+  // Logs
+  var lg1 = cyl(0.075, 0.092, 1.32, mWood, 10);
+  lg1.rotation.z = Math.PI / 2;
+  lg1.position.set(0.06, 0.20 + 0.092, fz + 0.46); scene.add(lg1);
+  var lg2 = cyl(0.062, 0.075, 1.12, mWood, 10);
+  lg2.rotation.z = Math.PI / 2;
+  lg2.rotation.x = 0.22;
+  lg2.position.set(-0.08, 0.20 + 0.20, fz + 0.43); scene.add(lg2);
+})();
+
+// ── TIMBER FRAME
+function addBeam(x1, y1, z1, x2, y2, z2, thick) {
+  thick = thick || 0.17;
+  var dx = x2-x1, dy = y2-y1, dz = z2-z1;
+  var len = Math.sqrt(dx*dx + dy*dy + dz*dz);
+  var mid = new THREE.Vector3((x1+x2)/2, (y1+y2)/2, (z1+z2)/2);
+  var dir = new THREE.Vector3(dx, dy, dz).normalize();
+  var m = mk(new THREE.BoxGeometry(thick, thick, len), mWood);
+  var axis = new THREE.Vector3(0, 0, 1);
+  m.quaternion.setFromUnitVectors(axis, dir);
+  m.position.copy(mid);
+  scene.add(m);
+}
+
+var BT = 0.17;
+// Ridge beam
+addBeam(0, RH - BT/2, -HD, 0, RH - BT/2, HD, BT);
+
+// Three truss frames
+[-HD + 2.5, 0, HD - 2.5].forEach(function(bz) {
+  // Rafters
+  addBeam(-HW + 0.07, WH, bz,  0, RH, bz, BT);
+  addBeam( HW - 0.07, WH, bz,  0, RH, bz, BT);
+  // Collar tie
+  var ty = WH + (RH - WH) * 0.42;
+  addBeam(-HW + BT, ty, bz, HW - BT, ty, bz, BT);
+  // Queen posts
+  var qx = HW * 0.42;
+  addBeam(-qx, ty, bz, -qx, RH - 0.1, bz, BT * 0.86);
+  addBeam( qx, ty, bz,  qx, RH - 0.1, bz, BT * 0.86);
+  // Struts
+  addBeam(-qx, ty, bz, -HW + 0.15, WH + 0.1, bz, BT * 0.78);
+  addBeam( qx, ty, bz,  HW - 0.15, WH + 0.1, bz, BT * 0.78);
+});
+
+// Wall plates
+addBeam(-HW + 0.07, WH, -HD, -HW + 0.07, WH, HD, BT * 0.95);
+addBeam( HW - 0.07, WH, -HD,  HW - 0.07, WH, HD, BT * 0.95);
+
+// Purlins
+var pY = WH + (RH - WH) * 0.52, pX = HW * 0.5;
+addBeam(-pX, pY, -HD, -pX, pY, HD, BT * 0.82);
+addBeam( pX, pY, -HD,  pX, pY, HD, BT * 0.82);
+
+// Principal posts
+[-HD + 2.5, 0, HD - 2.5].forEach(function(bz) {
+  addBeam(-HW + 0.07, 0.05, bz, -HW + 0.07, WH, bz, BT * 1.1);
+  addBeam( HW - 0.07, 0.05, bz,  HW - 0.07, WH, bz, BT * 1.1);
+});
+
+// Knee braces (diagonal — prominent in photos)
+[-HD + 2.5, HD - 2.5].forEach(function(bz) {
+  addBeam(-HW + 0.1, WH, bz, -HW + 2.5, WH * 0.36, bz, BT * 0.95);
+  addBeam( HW - 0.1, WH, bz,  HW - 2.5, WH * 0.36, bz, BT * 0.95);
+});
+
+// ── CHANDELIERS
+function makeChandelier(cx, cy, cz, nArms, armLen) {
+  nArms = nArms || 6; armLen = armLen || 0.9;
+  var g = new THREE.Group();
+
+  // Chain rod
+  var rod = cyl(0.013, 0.013, 1.5, mBrass, 6);
+  rod.position.y = 0.75; g.add(rod);
+
+  // Body
+  var body = cyl(0.115, 0.075, 0.42, mBrass, 12);
+  body.position.y = 0; g.add(body);
+  var globe = cyl(0.072, 0.040, 0.28, mBrass, 12);
+  globe.position.y = -0.33; g.add(globe);
+
+  for (var i = 0; i < nArms; i++) {
+    var angle = (i / nArms) * Math.PI * 2;
+    var armG = new THREE.Group();
+    // Arm (two segments approx S-curve)
+    var seg1 = box(armLen * 0.52, 0.032, 0.032, mBrass);
+    seg1.position.set(armLen * 0.26, 0, 0); armG.add(seg1);
+    var seg2 = box(armLen * 0.52, 0.032, 0.032, mBrass);
+    seg2.position.set(armLen * 0.78, -0.05, 0); armG.add(seg2);
+    // Cup
+    var cup = cyl(0.048, 0.032, 0.072, mBrass, 8);
+    cup.position.set(armLen, 0.036, 0); armG.add(cup);
+    // Candle
+    var cand = cyl(0.026, 0.026, 0.22, mCandle, 8);
+    cand.position.set(armLen, 0.15, 0); armG.add(cand);
+    // Flame glow
+    var flameMat = new THREE.MeshStandardMaterial({
+      emissive: new THREE.Color(0xffaa00),
+      emissiveIntensity: 4.5,
+      color: 0xff9010,
+      transparent: true, opacity: 0.88
+    });
+    var flame = mk(new THREE.SphereGeometry(0.022, 6, 6), flameMat);
+    flame.position.set(armLen, 0.29, 0); armG.add(flame);
+    armG.rotation.y = angle;
+    g.add(armG);
+  }
+
+  g.position.set(cx, cy, cz);
+  scene.add(g);
+  return g;
+}
+
+makeChandelier(0, RH - 1.28, -HD + 5.8, 6, 0.95);
+makeChandelier(0, RH - 1.38, HD - 3.8,  6, 0.85);
+
+// ── MEZZANINE / GALLERY (visible top-right in photo 2)
+(function() {
+  var gz = HD - 3.2, gy = WH + 0.06;
+  var gf = box(RW, 0.12, 2.6, mWoodDark);
+  gf.position.set(0, gy + 0.06, gz - 1.3 + 0.5); scene.add(gf);
+  // Balusters
+  var bx;
+  for (bx = -HW + 0.4; bx < HW - 0.2; bx += 0.44) {
+    var bal = cyl(0.026, 0.026, 0.92, mWood, 6);
+    bal.position.set(bx, gy + 0.52, gz); scene.add(bal);
+  }
+  // Top rail
+  var rail = box(RW - 0.15, 0.075, 0.075, mWood);
+  rail.position.set(0, gy + 0.99, gz); scene.add(rail);
+})();
+
+// ── LIGHTING
+scene.add(new THREE.AmbientLight(0x281d12, 0.42));
+scene.add(new THREE.HemisphereLight(0xd5c898, 0x1a1004, 0.22));
+
+// Chandeliers
+var cl1 = new THREE.PointLight(0xffd060, 1.85, 22, 2);
+cl1.position.set(0, RH - 1.5, -HD + 5.8);
+cl1.castShadow = true; cl1.shadow.mapSize.set(1024, 1024);
+scene.add(cl1);
+
+var cl2 = new THREE.PointLight(0xffbe55, 1.45, 20, 2);
+cl2.position.set(0, RH - 1.6, HD - 3.8);
+cl2.castShadow = true; cl2.shadow.mapSize.set(512, 512);
+scene.add(cl2);
+
+// Fireplace
+var fl1 = new THREE.PointLight(0xff4500, 4.0, 9, 2);
+fl1.position.set(0, 0.72, -HD + 0.95); scene.add(fl1);
+var fl2 = new THREE.PointLight(0xff7020, 1.6, 15, 2);
+fl2.position.set(0, 1.45, -HD + 2.3); scene.add(fl2);
+
+// Natural door light (cool daylight)
+var dl = new THREE.SpotLight(0xd2e8f0, 2.8, 24, Math.PI / 6.5, 0.5, 1.2);
+dl.position.set(0, 3.2, HD + 1.5);
+dl.target.position.set(0, 0, HD - 1.8);
+scene.add(dl); scene.add(dl.target);
+
+// Bounce
+var bounce = new THREE.PointLight(0xc8e2d8, 0.55, 13, 2);
+bounce.position.set(0, 1.85, HD - 0.8); scene.add(bounce);
+
+// Faint fill
+var fill = new THREE.DirectionalLight(0xe0d4b8, 0.10);
+fill.position.set(-10, 5, 0); scene.add(fill);
+
+// ── PLAYER
+var player = {
+  pos: new THREE.Vector3(0, 1.68, HD - 1.8),
+  yaw: Math.PI,
+  pitch: -0.05,
+  speed: 0.08
+};
+var BOUNDS = { xMin: -HW+0.5, xMax: HW-0.5, zMin: -HD+0.8, zMax: HD-0.5 };
+
+var btns = { fwd: false, bwd: false, left: false, right: false };
+var btnMap = { bFwd:'fwd', bBwd:'bwd', bLeft:'left', bRight:'right' };
+Object.keys(btnMap).forEach(function(id) {
+  var k = btnMap[id];
+  var el = document.getElementById(id);
+  el.addEventListener('touchstart', function(e) { e.preventDefault(); btns[k] = true; }, { passive: false });
+  el.addEventListener('touchend',   function(e) { e.preventDefault(); btns[k] = false; });
+  el.addEventListener('mousedown',  function() { btns[k] = true; });
+});
+window.addEventListener('mouseup', function() {
+  Object.keys(btns).forEach(function(k) { btns[k] = false; });
+});
+
+var ltx = null, lty = null;
+var lzone = document.getElementById('look-zone');
+lzone.addEventListener('touchstart', function(e) {
+  e.preventDefault();
+  ltx = e.touches[0].clientX; lty = e.touches[0].clientY;
+}, { passive: false });
+lzone.addEventListener('touchmove', function(e) {
+  e.preventDefault();
+  if (ltx !== null) {
+    player.yaw   -= (e.touches[0].clientX - ltx) * 0.0042;
+    player.pitch -= (e.touches[0].clientY - lty) * 0.0032;
+    player.pitch  = Math.max(-1.15, Math.min(1.15, player.pitch));
+  }
+  ltx = e.touches[0].clientX; lty = e.touches[0].clientY;
+}, { passive: false });
+lzone.addEventListener('touchend', function() { ltx = null; lty = null; });
+
+var md = false, lmx = 0, lmy = 0;
+lzone.addEventListener('mousedown', function(e) { md = true; lmx = e.clientX; lmy = e.clientY; });
+window.addEventListener('mouseup', function() { md = false; });
+window.addEventListener('mousemove', function(e) {
+  if (!md) return;
+  player.yaw   -= (e.clientX - lmx) * 0.0038;
+  player.pitch -= (e.clientY - lmy) * 0.0030;
+  player.pitch  = Math.max(-1.15, Math.min(1.15, player.pitch));
+  lmx = e.clientX; lmy = e.clientY;
+});
+
+var keys = {};
+window.addEventListener('keydown', function(e) { keys[e.key] = true; });
+window.addEventListener('keyup',   function(e) { keys[e.key] = false; });
+
+// ── START
+var started = false;
+document.getElementById('startBtn').addEventListener('click', function() {
+  document.getElementById('overlay').style.display = 'none';
+  started = true;
+});
+
+// ── LOOP
+var clock = new THREE.Clock();
+
+function animate() {
+  requestAnimationFrame(animate);
+  var t = clock.getElapsedTime();
+
+  if (started) {
+    var sp = player.speed;
+    var sy = Math.sin(player.yaw), cy2 = Math.cos(player.yaw);
+    if (btns.fwd  || keys['ArrowUp']    || keys['w'] || keys['z']) { player.pos.x -= sy*sp; player.pos.z -= cy2*sp; }
+    if (btns.bwd  || keys['ArrowDown']  || keys['s'])               { player.pos.x += sy*sp; player.pos.z += cy2*sp; }
+    if (btns.left || keys['ArrowLeft']  || keys['a'] || keys['q'])  { player.yaw += 0.038; }
+    if (btns.right|| keys['ArrowRight'] || keys['d'])               { player.yaw -= 0.038; }
+    player.pos.x = Math.max(BOUNDS.xMin, Math.min(BOUNDS.xMax, player.pos.x));
+    player.pos.z = Math.max(BOUNDS.zMin, Math.min(BOUNDS.zMax, player.pos.z));
+    camera.position.copy(player.pos);
+    camera.rotation.order = 'YXZ';
+    camera.rotation.y = player.yaw;
+    camera.rotation.x = player.pitch;
+  }
+
+  // Fireplace flicker
+  var f = 0.68 + 0.32 * Math.sin(t * 5.9) * Math.sin(t * 3.1 + 0.8) * Math.sin(t * 10.3 + 0.5);
+  fl1.intensity = 3.0 + f * 2.4;
+  fl1.color.setRGB(1.0, 0.22 + f * 0.14, 0.02 + f * 0.04);
+  fl2.intensity = 0.9 + f * 0.85;
+  cl1.intensity = 1.65 + 0.20 * Math.sin(t * 1.85 + 0.3);
+  cl2.intensity = 1.25 + 0.18 * Math.sin(t * 2.15 + 1.2);
+
+  renderer.render(scene, camera);
+}
+animate();
+
+})();
+</script>
+
+</body>
+</html>
